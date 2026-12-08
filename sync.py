@@ -50,11 +50,19 @@ def fetch_new_events():
             dtend = dtend_prop.dt if dtend_prop else None
 
             if isinstance(dtstart, date) and not isinstance(dtstart, datetime):
+                is_all_day = True
                 start_date = dtstart.strftime("%Y-%m-%d")
+                if dtend and isinstance(dtend, date) and not isinstance(dtend, datetime):
+                    actual_end = dtend - timedelta(days=1)
+                    if actual_end < dtstart:
+                        actual_end = dtstart
+                    end_date = actual_end.strftime("%Y-%m-%d")
+                else:
+                    end_date = start_date
                 start_time = "09:00"
-                end_date = start_date
-                end_time = "11:00"
+                end_time = "18:00"
             else:
+                is_all_day = False
                 if dtstart.tzinfo is not None:
                     dtstart = dtstart.astimezone(KST)
                 start_date = dtstart.strftime("%Y-%m-%d")
@@ -71,10 +79,11 @@ def fetch_new_events():
                 end_date = dtend.strftime("%Y-%m-%d")
                 end_time = dtend.strftime("%H:%M")
 
-            if start_date >= today_str:
+            if end_date >= today_str:
                 new_events.append({
                     "uid": uid,
                     "title": title,
+                    "is_all_day": is_all_day,
                     "start_date": start_date,
                     "start_time": start_time,
                     "end_date": end_date,
@@ -107,7 +116,11 @@ def register_to_groupware(events):
         time.sleep(5)
 
         for ev in events:
-            print(f"👉 일정 등록 시작: {ev['title']} ({ev['start_date']} {ev['start_time']}~{ev['end_time']})")
+            if ev.get("is_all_day"):
+                print(f"👉 일정 등록 시작: {ev['title']} ({ev['start_date']}~{ev['end_date']} 종일)")
+            else:
+                print(f"👉 일정 등록 시작: {ev['title']} ({ev['start_date']} {ev['start_time']}~{ev['end_time']})")
+
             for pg in context.pages:
                 for f in pg.frames:
                     try:
@@ -135,16 +148,31 @@ def register_to_groupware(events):
             time.sleep(0.5)
 
             all_day_checkbox = popup_target.locator("tr:has-text('기간') input[type='checkbox']").first
-            if all_day_checkbox.is_checked():
-                all_day_checkbox.uncheck()
-            time.sleep(0.5)
 
-            date_inputs = popup_target.locator("tr:has-text('기간') input[type='text']")
-            if date_inputs.count() >= 4:
-                date_inputs.nth(0).fill(ev["start_date"])
-                date_inputs.nth(1).fill(ev["start_time"])
-                date_inputs.nth(2).fill(ev["end_date"])
-                date_inputs.nth(3).fill(ev["end_time"])
+            if ev.get("is_all_day"):
+                if not all_day_checkbox.is_checked():
+                    all_day_checkbox.check()
+                time.sleep(0.5)
+
+                date_inputs = popup_target.locator("tr:has-text('기간') input[type='text']")
+                visible_dates = [date_inputs.nth(i) for i in range(date_inputs.count()) if date_inputs.nth(i).is_visible()]
+                if len(visible_dates) >= 4:
+                    visible_dates[0].fill(ev["start_date"])
+                    visible_dates[2].fill(ev["end_date"])
+                elif len(visible_dates) >= 2:
+                    visible_dates[0].fill(ev["start_date"])
+                    visible_dates[1].fill(ev["end_date"])
+            else:
+                if all_day_checkbox.is_checked():
+                    all_day_checkbox.uncheck()
+                time.sleep(0.5)
+
+                date_inputs = popup_target.locator("tr:has-text('기간') input[type='text']")
+                if date_inputs.count() >= 4:
+                    date_inputs.nth(0).fill(ev["start_date"])
+                    date_inputs.nth(1).fill(ev["start_time"])
+                    date_inputs.nth(2).fill(ev["end_date"])
+                    date_inputs.nth(3).fill(ev["end_time"])
 
             popup_target.evaluate("""() => {
                 const rows = Array.from(document.querySelectorAll('tr'));
