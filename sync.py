@@ -81,28 +81,6 @@ def fetch_new_events():
                 })
     return new_events
 
-def click_calendar_menu(context):
-    for pg in reversed(context.pages):
-        for f in pg.frames:
-            try:
-                cals = f.locator("text=캘린더")
-                for i in range(cals.count()):
-                    el = cals.nth(i)
-                    if el.is_visible():
-                        tag = el.evaluate("e => e.tagName")
-                        if tag in ("TH", "TD"):
-                            continue
-                        try:
-                            el.click(timeout=5000)
-                        except Exception:
-                            el.click(force=True)
-                            el.evaluate("e => (e.closest('a, li, button') || e).click()")
-                        print(f"   -> 상단 '캘린더' 메뉴 클릭 성공! (태그: {tag})")
-                        return True
-            except Exception:
-                pass
-    return False
-
 def register_to_groupware(events):
     if not events:
         print("현재 새로 등록할 일정이 없습니다!")
@@ -129,6 +107,8 @@ def register_to_groupware(events):
         page.fill("input[type='password']", USER_PW)
         page.press("input[type='password']", "Enter")
 
+        # 상단 캘린더 메뉴(#publish_lnb_MNU_C1234567894_SCH)가 뜰 때까지 대기
+        cal_selector = "#publish_lnb_MNU_C1234567894_SCH a.menu_link, a.menu_link[title='캘린더'], a[data-result-url*='scdScheduleMain']"
         for _ in range(20):
             time.sleep(2)
             curr = context.pages[-1]
@@ -141,19 +121,23 @@ def register_to_groupware(events):
                             ok_btns.nth(idx).click(timeout=2000)
                 except Exception:
                     pass
-            else:
-                try:
-                    if "캘린더" in curr.evaluate("() => document.body ? document.body.innerText : ''"):
-                        break
-                except Exception:
-                    pass
-
-        print("2. 상단 '캘린더' 메뉴 클릭...")
-        for _ in range(10):
-            if click_calendar_menu(context):
+            elif curr.locator(cal_selector).count() > 0:
                 break
-            time.sleep(2)
 
+        active_page = context.pages[-1]
+        print("2. 상단 '캘린더' 고유 메뉴 클릭...")
+        try:
+            active_page.locator(cal_selector).first.click(timeout=10000)
+            print("   -> 상단 '캘린더' 메뉴 클릭 성공!")
+        except Exception:
+            active_page.evaluate("""() => {
+                const el = document.querySelector("#publish_lnb_MNU_C1234567894_SCH a.menu_link") ||
+                           document.querySelector("a.menu_link[title='캘린더']");
+                if (el) el.click();
+            }""")
+            print("   -> JS로 상단 '캘린더' 메뉴 클릭 성공!")
+
+        # '일정추가' 버튼이 로드될 때까지 대기
         for wait_idx in range(15):
             time.sleep(2)
             ready = False
@@ -170,8 +154,6 @@ def register_to_groupware(events):
                     break
             if ready:
                 break
-            if wait_idx == 6:
-                click_calendar_menu(context)
 
         for ev in events:
             print(f"👉 일정 등록 시작: {ev['title']} ({ev['start_date']})")
@@ -183,10 +165,7 @@ def register_to_groupware(events):
                             btns = f.locator("text=일정추가")
                             for i in range(btns.count() - 1, -1, -1):
                                 if btns.nth(i).is_visible():
-                                    try:
-                                        btns.nth(i).click(timeout=3000)
-                                    except Exception:
-                                        btns.nth(i).click(force=True)
+                                    btns.nth(i).click(timeout=3000)
                                     clicked_add = True
                                     print("   -> '일정추가' 버튼 클릭 성공!")
                                     break
