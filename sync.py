@@ -96,60 +96,75 @@ def register_to_groupware(events):
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context(viewport={"width": 1600, "height": 900})
+        context = browser.new_context(viewport={"width": 1920, "height": 1080})
         page = context.new_page()
+
+        # 브라우저 기본 알림창(중복 로그인 등) 자동 확인
+        context.on("page", lambda pg: pg.on("dialog", lambda d: d.accept()))
+        page.on("dialog", lambda d: d.accept())
 
         print("1. 회사 그룹웨어 로그인 중...")
         page.goto("http://gw.acichemical.com/gw/sub/common/login/cmmLogin.do", timeout=120000, wait_until="domcontentloaded")
         page.fill("#cmmLogin_userId", USER_ID)
         page.fill("input[type='password']", USER_PW)
         page.press("input[type='password']", "Enter")
-        time.sleep(7)
+
+        # 로그인 완료 및 중복 로그인 레이어 팝업 처리 대기 (최대 20초)
+        for _ in range(10):
+            time.sleep(2)
+            curr = context.pages[-1]
+            if "cmmLogin" in curr.url:
+                try:
+                    ok_btns = curr.locator("button:visible, a:visible, input[type='button']:visible")
+                    for idx in range(ok_btns.count()):
+                        txt = (ok_btns.nth(idx).inner_text() or ok_btns.nth(idx).get_attribute("value") or "").strip()
+                        if txt in ("확인", "예", "OK", "로그인"):
+                            if txt != "로그인":
+                                ok_btns.nth(idx).click(timeout=2000)
+                                print(f"   -> 로그인 알림창 '{txt}' 클릭!")
+                except:
+                    pass
+            else:
+                break
+
+        time.sleep(4)
+        active_page = context.pages[-1]
+        print(f"   -> 현재 페이지 주소: {active_page.url}")
 
         print("2. 상단 '캘린더' 메뉴 클릭...")
         clicked_cal = False
-        # 모든 페이지와 프레임에서 실제로 보이는 상단 메뉴(a, button, span) 중 정확히 '캘린더'인 요소 클릭
-        for pg in reversed(context.pages):
-            for f in pg.frames:
-                try:
-                    res = f.evaluate("""() => {
-                        const candidates = Array.from(document.querySelectorAll('a, button, span, li'));
-                        for (const el of candidates) {
-                            if (el.tagName === 'TH' || el.tagName === 'TD') continue;
-                            const txt = (el.innerText || el.textContent || '').trim();
-                            const rect = el.getBoundingClientRect();
-                            if (txt === '캘린더' && rect.width > 0 && rect.height > 0 && rect.top < 200) {
-                                el.click();
-                                return true;
-                            }
-                        }
-                        return false;
-                    }""")
-                    if res:
-                        clicked_cal = True
-                        print("   -> 상단 '캘린더' 메뉴 클릭 성공!")
-                        break
-                except:
-                    pass
-            if clicked_cal:
-                break
-
-        if not clicked_cal:
-            # 상단 200px 조건 없이 보이는 '캘린더' 재시도
+        for attempt in range(8):
             for pg in reversed(context.pages):
                 for f in pg.frames:
                     try:
-                        loc = f.locator("text=캘린더")
-                        for i in range(loc.count()):
-                            if loc.nth(i).is_visible():
-                                loc.nth(i).click(timeout=3000)
-                                clicked_cal = True
-                                print("   -> 보조 방식으로 '캘린더' 클릭 성공!")
-                                break
+                        # Playwright 네이티브 locator로 실제 화면에 보이는 '캘린더' 요소만 골라 실제 마우스 클릭
+                        cals = f.get_by_text("캘린더", exact=True)
+                        for i in range(cals.count()):
+                            el = cals.nth(i)
+                            if el.is_visible():
+                                tag = el.evaluate("e => e.tagName")
+                                if tag not in ("TH", "TD"):
+                                    el.click(timeout=5000)
+                                    clicked_cal = True
+                                    print(f"   -> 상단 '캘린더' 클릭 성공! (태그: {tag})")
+                                    break
                     except:
                         pass
+                    if clicked_cal:
+                        break
                 if clicked_cal:
                     break
+            if clicked_cal:
+                break
+            time.sleep(2)
+
+        if not clicked_cal:
+            print("   -> ⚠️ '캘린더' 메뉴를 찾지 못했습니다. 화면 텍스트 확인:")
+            try:
+                txt_sample = active_page.evaluate("() => document.body ? document.body.innerText.slice(0, 300).replace(/\\s+/g, ' ') : '없음'")
+                print(f"   [화면 내용] {txt_sample}")
+            except:
+                pass
 
         time.sleep(7)
 
@@ -159,30 +174,23 @@ def register_to_groupware(events):
             else:
                 print(f"👉 일정 등록 시작: {ev['title']} ({ev['start_date']} {ev['start_time']}~{ev['end_time']})")
 
-            # '일정추가' 버튼 클릭 (최대 10초 동안 프레임 전체 탐색)
+            # Playwright 실제 마우스 클릭으로 보이는 '일정추가' 버튼 클릭 (최대 14초 재시도)
             clicked_add = False
-            for _ in range(5):
+            for _ in range(7):
                 for pg in context.pages:
                     for f in pg.frames:
                         try:
-                            added = f.evaluate("""() => {
-                                const els = Array.from(document.querySelectorAll('button, a, span, input[type="button"]'));
-                                const targets = els.filter(el => {
-                                    const t = (el.innerText || el.value || el.textContent || '').replace(/\\s+/g, '');
-                                    const r = el.getBoundingClientRect();
-                                    return t === '일정추가' && r.width > 0 && r.height > 0;
-                                });
-                                if (targets.length > 0) {
-                                    targets[targets.length - 1].click();
-                                    return true;
-                                }
-                                return false;
-                            }""")
-                            if added:
-                                clicked_add = True
-                                break
+                            btns = f.locator("text=일정추가")
+                            for i in range(btns.count() - 1, -1, -1):
+                                if btns.nth(i).is_visible():
+                                    btns.nth(i).click(timeout=3000)
+                                    clicked_add = True
+                                    print("   -> '일정추가' 버튼 클릭 성공!")
+                                    break
                         except:
                             pass
+                        if clicked_add:
+                            break
                     if clicked_add:
                         break
                 if clicked_add:
@@ -191,11 +199,17 @@ def register_to_groupware(events):
 
             if not clicked_add:
                 print("⚠️ '일정추가' 버튼을 찾지 못했습니다.")
+                for idx, pg in enumerate(context.pages):
+                    try:
+                        sample = pg.evaluate("() => document.body ? document.body.innerText.slice(0, 250).replace(/\\s+/g, ' ') : 'empty'")
+                        print(f"   [진단-페이지{idx}] URL={pg.url} | 내용={sample}")
+                    except:
+                        pass
 
             time.sleep(4)
 
             popup_target = None
-            for _ in range(5):
+            for _ in range(6):
                 for pg in context.pages:
                     for f in pg.frames:
                         try:
