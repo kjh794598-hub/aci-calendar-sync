@@ -24,7 +24,6 @@ def save_synced_uid(uid):
 
 def fetch_new_events():
     print("구글 'ACI 업무' 캘린더에서 새 일정을 확인하는 중...")
-    # 캐시 지연 방지를 위해 타임스탬프 파라미터 추가
     resp = requests.get(f"{ICAL_URL}?nocache={int(time.time())}")
     cal = Calendar.from_ical(resp.content)
     synced_uids = get_synced_uids()
@@ -105,30 +104,54 @@ def register_to_groupware(events):
         page.fill("#cmmLogin_userId", USER_ID)
         page.fill("input[type='password']", USER_PW)
         page.press("input[type='password']", "Enter")
-        time.sleep(6)
+        time.sleep(7)
 
-        active_page = context.pages[-1]
         print("2. 상단 '캘린더' 메뉴 클릭...")
-        # 숨겨진 <th> 요소를 피하고 화면에 실제로 보이는 상단 '캘린더' 메뉴만 클릭
         clicked_cal = False
-        cal_menu = active_page.locator("a:visible, span:visible, li:visible, div:visible").filter(has_text="캘린더")
-        for i in range(cal_menu.count()):
-            el = cal_menu.nth(i)
-            try:
-                if el.inner_text().strip() == "캘린더" and el.is_visible():
-                    el.click(timeout=5000)
-                    clicked_cal = True
-                    break
-            except:
-                pass
+        # 모든 페이지와 프레임에서 실제로 보이는 상단 메뉴(a, button, span) 중 정확히 '캘린더'인 요소 클릭
+        for pg in reversed(context.pages):
+            for f in pg.frames:
+                try:
+                    res = f.evaluate("""() => {
+                        const candidates = Array.from(document.querySelectorAll('a, button, span, li'));
+                        for (const el of candidates) {
+                            if (el.tagName === 'TH' || el.tagName === 'TD') continue;
+                            const txt = (el.innerText || el.textContent || '').trim();
+                            const rect = el.getBoundingClientRect();
+                            if (txt === '캘린더' && rect.width > 0 && rect.height > 0 && rect.top < 200) {
+                                el.click();
+                                return true;
+                            }
+                        }
+                        return false;
+                    }""")
+                    if res:
+                        clicked_cal = True
+                        print("   -> 상단 '캘린더' 메뉴 클릭 성공!")
+                        break
+                except:
+                    pass
+            if clicked_cal:
+                break
 
         if not clicked_cal:
-            active_page.evaluate("""() => {
-                const els = Array.from(document.querySelectorAll('a, li, span, div'));
-                const target = els.find(e => e.textContent.trim() === '캘린더' && e.offsetParent !== null && e.tagName !== 'TH');
-                if (target) target.click();
-            }""")
-        time.sleep(5)
+            # 상단 200px 조건 없이 보이는 '캘린더' 재시도
+            for pg in reversed(context.pages):
+                for f in pg.frames:
+                    try:
+                        loc = f.locator("text=캘린더")
+                        for i in range(loc.count()):
+                            if loc.nth(i).is_visible():
+                                loc.nth(i).click(timeout=3000)
+                                clicked_cal = True
+                                print("   -> 보조 방식으로 '캘린더' 클릭 성공!")
+                                break
+                    except:
+                        pass
+                if clicked_cal:
+                    break
+
+        time.sleep(7)
 
         for ev in events:
             if ev.get("is_all_day"):
@@ -136,26 +159,56 @@ def register_to_groupware(events):
             else:
                 print(f"👉 일정 등록 시작: {ev['title']} ({ev['start_date']} {ev['start_time']}~{ev['end_time']})")
 
-            for pg in context.pages:
-                for f in pg.frames:
-                    try:
-                        btns = f.locator("text=일정추가")
-                        for idx in range(btns.count()):
-                            if btns.nth(idx).is_visible():
-                                btns.nth(idx).click(timeout=3000)
+            # '일정추가' 버튼 클릭 (최대 10초 동안 프레임 전체 탐색)
+            clicked_add = False
+            for _ in range(5):
+                for pg in context.pages:
+                    for f in pg.frames:
+                        try:
+                            added = f.evaluate("""() => {
+                                const els = Array.from(document.querySelectorAll('button, a, span, input[type="button"]'));
+                                const targets = els.filter(el => {
+                                    const t = (el.innerText || el.value || el.textContent || '').replace(/\\s+/g, '');
+                                    const r = el.getBoundingClientRect();
+                                    return t === '일정추가' && r.width > 0 && r.height > 0;
+                                });
+                                if (targets.length > 0) {
+                                    targets[targets.length - 1].click();
+                                    return true;
+                                }
+                                return false;
+                            }""")
+                            if added:
+                                clicked_add = True
                                 break
-                    except:
-                        pass
-            time.sleep(3)
+                        except:
+                            pass
+                    if clicked_add:
+                        break
+                if clicked_add:
+                    break
+                time.sleep(2)
+
+            if not clicked_add:
+                print("⚠️ '일정추가' 버튼을 찾지 못했습니다.")
+
+            time.sleep(4)
 
             popup_target = None
-            for pg in context.pages:
-                for f in pg.frames:
-                    if f.locator("#scdEventForm_eventSubject").count() > 0 or f.locator("input[placeholder*='이벤트 제목']").count() > 0:
-                        popup_target = f
+            for _ in range(5):
+                for pg in context.pages:
+                    for f in pg.frames:
+                        try:
+                            if f.locator("#scdEventForm_eventSubject").count() > 0 or f.locator("input[placeholder*='이벤트 제목']").count() > 0:
+                                popup_target = f
+                                break
+                        except:
+                            pass
+                    if popup_target:
                         break
                 if popup_target:
                     break
+                time.sleep(1)
 
             if not popup_target:
                 print("❌ 팝업창을 찾지 못했습니다.")
