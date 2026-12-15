@@ -5,9 +5,6 @@ from datetime import datetime, timedelta, date, timezone
 import time
 import os
 
-# =====================================================================
-# ★ 여기 3줄만 아까 메모장(aci_test.py)에 넣었던 내용으로 채워주세요!
-# =====================================================================
 USER_ID = "alex.kim"
 USER_PW = "790405"
 ICAL_URL = "https://calendar.google.com/calendar/ical/baf6cf7a0759ad75dd0fc053b7aa290258e3151f4b8e4d7c02783d88c879e92c%40group.calendar.google.com/private-6538be901e8bce62e50fcfc066055567/basic.ics"
@@ -27,7 +24,8 @@ def save_synced_uid(uid):
 
 def fetch_new_events():
     print("구글 'ACI 업무' 캘린더에서 새 일정을 확인하는 중...")
-    resp = requests.get(ICAL_URL)
+    # 캐시 지연 방지를 위해 타임스탬프 파라미터 추가
+    resp = requests.get(f"{ICAL_URL}?nocache={int(time.time())}")
     cal = Calendar.from_ical(resp.content)
     synced_uids = get_synced_uids()
     new_events = []
@@ -98,9 +96,8 @@ def register_to_groupware(events):
         return
 
     with sync_playwright() as p:
-        # 클라우드 서버용 headless=True 설정
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context()
+        context = browser.new_context(viewport={"width": 1600, "height": 900})
         page = context.new_page()
 
         print("1. 회사 그룹웨어 로그인 중...")
@@ -108,11 +105,29 @@ def register_to_groupware(events):
         page.fill("#cmmLogin_userId", USER_ID)
         page.fill("input[type='password']", USER_PW)
         page.press("input[type='password']", "Enter")
-        time.sleep(5)
+        time.sleep(6)
 
         active_page = context.pages[-1]
         print("2. 상단 '캘린더' 메뉴 클릭...")
-        active_page.locator("text=캘린더").first.click()
+        # 숨겨진 <th> 요소를 피하고 화면에 실제로 보이는 상단 '캘린더' 메뉴만 클릭
+        clicked_cal = False
+        cal_menu = active_page.locator("a:visible, span:visible, li:visible, div:visible").filter(has_text="캘린더")
+        for i in range(cal_menu.count()):
+            el = cal_menu.nth(i)
+            try:
+                if el.inner_text().strip() == "캘린더" and el.is_visible():
+                    el.click(timeout=5000)
+                    clicked_cal = True
+                    break
+            except:
+                pass
+
+        if not clicked_cal:
+            active_page.evaluate("""() => {
+                const els = Array.from(document.querySelectorAll('a, li, span, div'));
+                const target = els.find(e => e.textContent.trim() === '캘린더' && e.offsetParent !== null && e.tagName !== 'TH');
+                if (target) target.click();
+            }""")
         time.sleep(5)
 
         for ev in events:
@@ -125,8 +140,10 @@ def register_to_groupware(events):
                 for f in pg.frames:
                     try:
                         btns = f.locator("text=일정추가")
-                        if btns.count() > 0:
-                            btns.last.click(timeout=2000)
+                        for idx in range(btns.count()):
+                            if btns.nth(idx).is_visible():
+                                btns.nth(idx).click(timeout=3000)
+                                break
                     except:
                         pass
             time.sleep(3)
