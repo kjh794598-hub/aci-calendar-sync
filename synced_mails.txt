@@ -331,3 +331,5 @@
 <006801dd8ecd$4dbaf1c0$e930d540$@nature-shop.co.kr>
 <010001a2889551a4-65ddf419-b635-4e3c-adf8-e231200c506c-000000@email.amazonses.com>
 <00a201dd8ed6$2f064af0$8d12e0d0$@acientech.com>
+<010001a288a236b1-12045ddd-0749-4e9b-b029-b165d17173db-000000@email.amazonses.com>
+<010101a288a3341e-5f6a5cd4-095b-4a46-aba8-d87fc2e1cd1c-000000@us-west-2.amazonses.com>
